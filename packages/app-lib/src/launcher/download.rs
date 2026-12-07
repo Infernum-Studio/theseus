@@ -849,18 +849,6 @@ pub async fn download_libraries(
         |library| {
             let progress = progress.clone();
             async move {
-            if let Some(rules) = &library.rules
-                && !parse_rules(
-                    rules,
-                    java_arch,
-                    &QuickPlayType::None,
-                    minecraft_updated,
-                )
-            {
-                tracing::trace!("Skipped library {}", &library.name);
-                return Ok(());
-            }
-
             if !library.downloadable {
                 tracing::trace!(
                     "Skipped non-downloadable library {}",
