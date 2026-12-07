@@ -146,7 +146,7 @@ neverbounce = { path = "packages/neverbounce" }
 notify = { version = "8.2.0", default-features = false }
 notify-debouncer-mini = { version = "0.7.0", default-features = false }
 objc2-app-kit = { version = "0.3.2", default-features = false }
-p256 = "0.13.2"
+p256 = "0.14.0"
 parking_lot = "0.12.5"
 paste = { package = "pastey", version = "0.2" }
 path-util = { path = "packages/path-util" }
@@ -162,7 +162,7 @@ pulldown-cmark = { version = "0.13.4", default-features = false }
 quartz_nbt = "0.2.9"
 quick-xml = "0.41"
 quote = { version = "1.0" }
-rand = "=0.8.5"  # Locked on 0.8 until argon2 and p256 update to 0.9
+rand = "=0.8.5"  # Locked on 0.8 until argon2 updates to 0.9
 rand_chacha = "=0.3.1"  # Locked on 0.3 until we can update rand to 0.9
 rdkafka = { version = "0.36.2", features = ["cmake-build"] }
 redis = "1.4.1"
