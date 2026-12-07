@@ -222,7 +222,7 @@ tauri-plugin-updater = { git = "https://github.com/modrinth/plugins-workspace", 
   "zip",
 ] }
 tauri-plugin-window-state = "2.4.0"
-tempfile = "3.23.0"
+tempfile = "3.27.0"
 theseus = { path = "packages/app-lib" }
 thiserror = "2.0.17"
 tikv-jemalloc-ctl = "0.6.0"
