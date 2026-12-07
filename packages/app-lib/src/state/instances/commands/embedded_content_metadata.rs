@@ -103,13 +103,18 @@ fn infer_project_type<R: Read + Seek>(
     {
         Ok(ProjectType::Mod)
     } else if has_entry(archive, "pack.mcmeta") {
-        if archive.file_names().any(|name| name.starts_with("data/")) {
+        if archive
+            .file_names()
+            .flatten()
+            .any(|name| name.starts_with("data/"))
+        {
             Ok(ProjectType::DataPack)
         } else {
             Ok(ProjectType::ResourcePack)
         }
     } else if archive
         .file_names()
+        .flatten()
         .any(|name| name.starts_with("shaders/"))
     {
         Ok(ProjectType::ShaderPack)

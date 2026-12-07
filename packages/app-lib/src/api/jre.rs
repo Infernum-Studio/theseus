@@ -290,7 +290,7 @@ async fn auto_install_java_inner(
             })?;
 
         // removes the old installation of java
-        if let Some(file) = archive.file_names().next()
+        if let Some(Ok(file)) = archive.file_names().next()
             && let Some(dir) = file.split('/').next()
         {
             let path = path.join(dir);

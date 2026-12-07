@@ -1,5 +1,6 @@
 use super::super::options_file::{input_error, sha1_bytes};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
@@ -153,8 +154,11 @@ fn inspect_archive<R: Read + Seek>(
         return Err(input_error("Too many entries in locale archive"));
     }
     *entries -= archive.len();
-    let names: BTreeSet<String> =
-        archive.file_names().map(str::to_owned).collect();
+    let names: BTreeSet<String> = archive
+        .file_names()
+        .map(|name| name.map(Cow::into_owned))
+        .collect::<Result<_, _>>()
+        .map_err(|e| input_error(e.to_string()))?;
     let mut bundle = LanguageBundle {
         nested_path: nested_path.to_owned(),
         ..Default::default()

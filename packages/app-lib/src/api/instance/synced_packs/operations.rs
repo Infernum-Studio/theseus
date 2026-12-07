@@ -188,9 +188,13 @@ pub(super) fn validate_pack(
         }
     };
     if !value.get("pack").is_some_and(serde_json::Value::is_object)
-        || (!archive.file_names().any(|name| name.starts_with(prefix))
+        || (!archive
+            .file_names()
+            .flatten()
+            .any(|name| name.starts_with(prefix))
             && archive
                 .file_names()
+                .flatten()
                 .any(|name| name.starts_with(other_prefix)))
     {
         return Err(crate::ErrorKind::InputError(
