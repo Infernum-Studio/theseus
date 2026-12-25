@@ -188,58 +188,7 @@ impl State {
         state
             .startup_complete
             .store(true, std::sync::atomic::Ordering::Release);
-        tokio::spawn(async move {
-            loop {
-                if let Err(error) =
-                    content_store::migrate_instance_copies(state).await
-                {
-                    tracing::warn!("Content copy migration deferred: {error}");
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            }
-        });
-        tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(std::time::Duration::from_secs(600));
-            interval.set_missed_tick_behavior(
-                tokio::time::MissedTickBehavior::Skip,
-            );
-            loop {
-                interval.tick().await;
-                match instances::adapters::sqlite::instance_rows::list_instances(
-					&state.pool,
-				).await {
-					Ok(instances) => {
-						for instance in instances {
-							if let Err(error) = instances::commands::migrate_legacy_content(
-								&instance.id, state, true,
-							).await {
-								tracing::warn!(
-									instance_id = %instance.id,
-									"Legacy content migration deferred: {error}",
-								);
-							}
-						}
-					}
-					Err(error) => tracing::warn!(
-						"Could not list instances for content migration: {error}",
-					),
-				}
-                if let Err(error) =
-                    crate::api::instance::synced_packs::migrate_store(state)
-                        .await
-                {
-                    tracing::warn!("Synced-pack migration deferred: {error}");
-                }
-                if let Err(error) =
-                    state.content_store.cleanup(state, false).await
-                {
-                    tracing::debug!(
-                        "Shared content cache cleanup deferred: {error}"
-                    );
-                }
-            }
-        });
+        tokio::spawn(state.maintain());
 
         tokio::task::spawn(async move {
             crate::api::instance::start_game_locale_indexer(Arc::clone(state));
@@ -283,6 +232,46 @@ impl State {
         });
 
         Ok(())
+    }
+
+    pub async fn maintain(&self) {
+        if let Err(error) = content_store::migrate_instance_copies(self).await {
+            tracing::warn!("Content copy migration deferred: {error}");
+        }
+        match instances::adapters::sqlite::instance_rows::list_instances(
+            &self.pool,
+        )
+        .await
+        {
+            Ok(instances) => {
+                for instance in instances {
+                    if let Err(error) =
+                        instances::commands::migrate_legacy_content(
+                            &instance.id,
+                            self,
+                            true,
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            instance_id = %instance.id,
+                            "Legacy content migration deferred: {error}",
+                        );
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(
+                "Could not list instances for content migration: {error}",
+            ),
+        }
+        if let Err(error) =
+            crate::api::instance::synced_packs::migrate_store(self).await
+        {
+            tracing::warn!("Synced-pack migration deferred: {error}");
+        }
+        if let Err(error) = self.content_store.cleanup(self, false).await {
+            tracing::debug!("Shared content cache cleanup deferred: {error}");
+        }
     }
 
     /// Get the current launcher state, waiting for initialization.
