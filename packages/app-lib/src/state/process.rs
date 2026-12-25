@@ -17,10 +17,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::LazyLock;
+use std::task::Poll;
 use std::time::Instant;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const LAUNCHER_LOG_PATH: &str = "launcher_log.txt";
@@ -227,6 +229,7 @@ impl ProcessManager {
 
         let stdout = mc_proc.stdout.take();
         let stderr = mc_proc.stderr.take();
+        let stdin = mc_proc.stdin.take();
 
         let mut process = Process {
             metadata: ProcessMetadata {
@@ -237,6 +240,8 @@ impl ProcessManager {
                 instance_name: instance_name.to_string(),
             },
             child: mc_proc,
+            exited: CancellationToken::new(),
+            _stdin: stdin,
             rpc_server,
             _main_class_keep_alive: main_class_keep_alive,
         };
@@ -363,34 +368,41 @@ impl ProcessManager {
             .collect()
     }
 
-    pub fn try_wait(
+    /// Only one task can wait on each child, others must use `wait_for`.
+    async fn wait_exit_status(
         &self,
         id: Uuid,
-    ) -> crate::Result<Option<Option<ExitStatus>>> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            Ok(Some(process.child.try_wait()?))
-        } else {
-            Ok(None)
-        }
+    ) -> std::io::Result<Option<ExitStatus>> {
+        std::future::poll_fn(|cx| {
+            let Some(mut process) = self.processes.get_mut(&id) else {
+                return Poll::Ready(Ok(None));
+            };
+            let wait = std::pin::pin!(process.child.wait());
+            let status = wait.poll(cx);
+            status.map_ok(Some)
+        })
+        .await
     }
 
     pub async fn wait_for(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process.child.wait().await?;
+        let exited = self.processes.get(&id).map(|x| x.exited.clone());
+        if let Some(exited) = exited {
+            exited.cancelled().await;
         }
         Ok(())
     }
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
         if let Some(mut process) = self.processes.get_mut(&id) {
-            process.child.kill().await?;
+            process.child.start_kill()?;
         }
-
-        Ok(())
+        self.wait_for(id).await
     }
 
     fn remove(&self, id: Uuid) {
-        self.processes.remove(&id);
+        if let Some((_, process)) = self.processes.remove(&id) {
+            process.exited.cancel();
+        }
     }
 }
 
@@ -407,6 +419,8 @@ pub struct ProcessMetadata {
 struct Process {
     metadata: ProcessMetadata,
     child: Child,
+    exited: CancellationToken,
+    _stdin: Option<ChildStdin>,
     _main_class_keep_alive: TempDir,
     rpc_server: RpcServer,
 }
@@ -869,67 +883,16 @@ impl Process {
         uuid: Uuid,
         persisted_process: Option<(i64, i64)>,
     ) -> crate::Result<()> {
-        async fn update_playtime(
-            last_updated_playtime: &mut Instant,
-            instance_id: &str,
-            force_update: bool,
-        ) {
-            let elapsed = last_updated_playtime.elapsed().as_secs();
-            if elapsed == 0 || (!force_update && elapsed < 60) {
-                return;
-            }
-
-            let state = match crate::State::get().await {
-                Ok(state) => state,
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to get state for playtime update on instance {}: {}",
-                        instance_id,
-                        e
-                    );
-                    return;
+        let started = Instant::now();
+        let state = crate::State::get().await?;
+        let mc_exit_status =
+            match state.process_manager.wait_exit_status(uuid).await {
+                Ok(status) => status.unwrap_or_default(),
+                Err(error) => {
+                    tracing::error!("Failed to wait for Minecraft: {error}");
+                    ExitStatus::default()
                 }
             };
-            if let Err(e) =
-                crate::state::instances::commands::add_instance_recent_playtime(
-                    instance_id,
-                    elapsed,
-                    &state.pool,
-                )
-                .await
-            {
-                tracing::warn!(
-                    "Failed to update playtime for instance {}: {}",
-                    instance_id,
-                    e
-                );
-            }
-            *last_updated_playtime = Instant::now();
-        }
-
-        // Wait on current Minecraft Child
-        let mc_exit_status;
-        let mut last_updated_playtime = Instant::now();
-
-        let state = crate::State::get().await?;
-        loop {
-            if let Some(process) = state.process_manager.try_wait(uuid)? {
-                if let Some(t) = process {
-                    mc_exit_status = t;
-                    break;
-                }
-            } else {
-                mc_exit_status = ExitStatus::default();
-                break;
-            }
-
-            // sleep for 10ms
-            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-
-            // Auto-update playtime every minute
-            update_playtime(&mut last_updated_playtime, &instance_id, false)
-                .await;
-        }
 
         state.process_manager.remove(uuid);
         clear_persisted_process(&state, persisted_process).await;
@@ -954,8 +917,20 @@ impl Process {
         )
         .await?;
 
-        // Now fully complete- update playtime one last time
-        update_playtime(&mut last_updated_playtime, &instance_id, true).await;
+        let elapsed = started.elapsed().as_secs();
+        if elapsed > 0
+            && let Err(e) =
+                crate::state::instances::commands::add_instance_recent_playtime(
+                    &instance_id,
+                    elapsed,
+                    &state.pool,
+                )
+                .await
+        {
+            tracing::warn!(
+                "Failed to update playtime for instance {instance_id}: {e}"
+            );
+        }
 
         // Publish play time update
         // Allow failure, it will be stored locally and sent next time
