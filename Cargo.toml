@@ -162,7 +162,7 @@ pulldown-cmark = { version = "0.13.4", default-features = false }
 quartz_nbt = "0.2.9"
 quick-xml = "0.41"
 quote = { version = "1.0" }
-rand = "=0.8.5"  # Locked on 0.8 until argon2 updates to 0.9
+rand = "=0.8.6"  # Locked on 0.8 until argon2 updates to 0.9
 rand_chacha = "=0.3.1"  # Locked on 0.3 until we can update rand to 0.9
 rdkafka = { version = "0.36.2", features = ["cmake-build"] }
 redis = "1.4.1"
